@@ -4,7 +4,7 @@
   become: true
   gather_facts: false
   vars:
-    image: winter-village:1.0.0
+    image: winter-village:2.0.0
     workspace: /opt/itmo/winter-village
   tasks:
     - name: Create isolated build directory
@@ -64,7 +64,7 @@
                     except OSError:
                         if attempt==39: raise
                         time.sleep(.25)
-                assert data["ok"]
+                assert data["ok"] and data["version"] == "2.0.0", data
                 with urllib.request.urlopen("http://127.0.0.1:8080/",timeout=3) as r:
                     assert "Там, где сбываются желания" in r.read().decode()
                 print("HTTP 200 / and /health", data)

@@ -21,13 +21,13 @@ apiVersion: v1
 kind: ConfigMap
 metadata: {name: winter-village, namespace: default}
 data:
-  INFRA_VERSION: "v1"
+  INFRA_VERSION: "v2"
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: winter-village, namespace: default}
 spec:
-  replicas: 2
+  replicas: 3
   strategy:
     type: RollingUpdate
     rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
@@ -45,7 +45,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: village
-          image: winter-village:1.0.0
+          image: winter-village:2.0.0
           imagePullPolicy: Never
           securityContext:
             readOnlyRootFilesystem: true

@@ -1,11 +1,19 @@
 ---
 - name: Configure Kubernetes RBAC
   hosts: control_plane
+  any_errors_fatal: true
   become: true
   environment:
     KUBECONFIG: /etc/kubernetes/admin.conf
 
   tasks:
+    - name: Check the v2 user list before applying RBAC
+      ansible.builtin.assert:
+        that:
+          - "'devops' in cluster_users"
+          - "'developer' in cluster_users"
+          - "'admin' in cluster_users"
+
     - name: Configure user permissions
       ansible.builtin.command:
         cmd: kubectl apply -f -
@@ -57,6 +65,50 @@
           roleRef:
             kind: ClusterRole
             name: itmo-node-reader
+            apiGroup: rbac.authorization.k8s.io
+          ---
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: ClusterRoleBinding
+          metadata:
+            name: itmo-devops-nodes
+          subjects:
+            - kind: User
+              name: devops
+              apiGroup: rbac.authorization.k8s.io
+          roleRef:
+            kind: ClusterRole
+            name: itmo-node-reader
+            apiGroup: rbac.authorization.k8s.io
+          ---
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: Role
+          metadata:
+            name: itmo-devops
+            namespace: default
+          rules:
+            - apiGroups: [""]
+              resources: ["pods"]
+              verbs: ["get", "list", "watch"]
+            - apiGroups: ["apps"]
+              resources: ["deployments"]
+              verbs: ["get", "list", "watch"]
+            - apiGroups: ["apps"]
+              resources: ["deployments/scale"]
+              resourceNames: ["winter-village"]
+              verbs: ["get", "update", "patch"]
+          ---
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: RoleBinding
+          metadata:
+            name: itmo-devops
+            namespace: default
+          subjects:
+            - kind: User
+              name: devops
+              apiGroup: rbac.authorization.k8s.io
+          roleRef:
+            kind: Role
+            name: itmo-devops
             apiGroup: rbac.authorization.k8s.io
       register: rbac_result
       changed_when: >-
@@ -123,7 +175,7 @@
       no_log: true
       diff: false
 
-    - name: Verify that both users can list nodes without sudo
+    - name: Verify that all users can list nodes without sudo
       ansible.builtin.command:
         cmd: "runuser -u {{ item }} -- kubectl get nodes"
         chdir: "/home/{{ item }}"
@@ -149,3 +201,40 @@
     - name: Show developer access result
       ansible.builtin.debug:
         msg: "developer can create deployments in default: {{ developer_access.stdout }}"
+
+    - name: Verify the Docker connection as devops
+      ansible.builtin.command:
+        cmd: runuser -u devops -- docker ps -q
+        chdir: /home/devops
+      changed_when: false
+
+    - name: Check devops access to pods in default
+      ansible.builtin.command:
+        cmd: runuser -u devops -- kubectl get pods -n default -o name
+        chdir: /home/devops
+      changed_when: false
+
+    - name: Check devops scaling permission on winter-village
+      ansible.builtin.command:
+        cmd: >-
+          runuser -u devops -- kubectl auth can-i update
+          deployments.apps/winter-village --subresource=scale -n default
+        chdir: /home/devops
+      register: devops_scale
+      changed_when: false
+      failed_when: devops_scale.rc != 0 or devops_scale.stdout != 'yes'
+
+    - name: Verify Kubernetes denies devops permission to delete nodes
+      ansible.builtin.command:
+        cmd: runuser -u devops -- kubectl auth can-i delete nodes
+        chdir: /home/devops
+      register: devops_delete
+      changed_when: false
+      failed_when: devops_delete.rc != 1 or devops_delete.stdout != 'no'
+
+    - name: Show devops checks
+      ansible.builtin.debug:
+        msg: >-
+          {{ inventory_hostname }} | devops | docker ps OK | get nodes OK |
+          get pods OK | scale winter-village: {{ devops_scale.stdout }} |
+          delete nodes: {{ devops_delete.stdout }}

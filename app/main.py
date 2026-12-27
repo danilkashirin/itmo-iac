@@ -14,7 +14,7 @@ app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 BASE = Path(__file__).parent
 SA = Path("/var/run/secrets/kubernetes.io/serviceaccount")
 START = time.monotonic()
-VERSION = "1.0.0"
+VERSION = "2.0.0"
 lock = Lock()
 cached = (0, [])
 
@@ -32,6 +32,8 @@ def ready_houses(items):
             result.append({
                 "uid": meta["uid"], "name": meta["name"],
                 "node": pod["spec"]["nodeName"], "namespace": meta["namespace"],
+                "image": next((c["image"] for c in pod["spec"].get("containers", [])
+                               if c["name"] == "village"), "—"),
                 "born": meta["creationTimestamp"], "ip": status.get("podIP") or "—",
                 "phase": status["phase"], "ready": True,
                 "restarts": sum(c.get("restartCount", 0)
@@ -75,5 +77,5 @@ def village():
         raise HTTPException(503, "Список домиков временно недоступен") from None
     return {"houses": pods, "servedBy": os.environ["POD_NAME"],
             "node": os.environ["NODE_NAME"], "version": VERSION,
-            "infra": os.getenv("INFRA_VERSION", "v1"),
+            "infra": os.getenv("INFRA_VERSION", "unknown"),
             "uptime": int(time.monotonic() - START)}

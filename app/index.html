@@ -32,6 +32,7 @@ dt{color:#546674}dd{margin:0;overflow-wrap:anywhere;font-variant-numeric:tabular
 <p id="message"></p>
 <dl>
 <dt>Под</dt><dd id="podName"></dd>
+<dt>Образ</dt><dd id="image"></dd>
 <dt>Узел</dt><dd id="nodeName"></dd>
 <dt>Namespace</dt><dd id="ns"></dd>
 <dt>IP пода</dt><dd id="ip"></dd>
@@ -64,8 +65,8 @@ const fortunes=[
 ];
 async function refresh(){
  if(demo){
-  render({version:'1.0.0',infra:'v1',servedBy:'demo',node:'demo',uptime:0,houses:[0,1].map(i=>({
-   name:'winter-village-demo-'+(i+1),uid:'demo-'+i,node:'worker-test',namespace:'default',
+  render({version:'2.0.0',infra:'v2',servedBy:'demo',node:'demo',uptime:0,houses:[0,1,2].map(i=>({
+   name:'winter-village-demo-'+(i+1),uid:'demo-'+i,image:'winter-village:2.0.0',node:'worker-test',namespace:'default',
    ip:'10.244.1.'+(i+2),born:'2026-12-27T17:0'+i+':00Z',phase:'Running',ready:true,restarts:0
   }))});return;
  }
@@ -93,6 +94,7 @@ function predict(uid){
  $('message').textContent=fortunes[number%fortunes.length];
  $('source').textContent='Домик '+(index+1)+' · Предсказание на 2027 год';
  $('podName').textContent=pod.name;
+ $('image').textContent=pod.image || '—';
  $('nodeName').textContent=pod.node;
  $('ns').textContent=pod.namespace;
  $('ip').textContent=pod.ip;

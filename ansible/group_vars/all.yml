@@ -2,3 +2,4 @@
 cluster_users:
   - admin
   - developer
+  - devops

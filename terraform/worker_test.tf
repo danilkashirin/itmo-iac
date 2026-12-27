@@ -17,8 +17,8 @@ resource "yandex_compute_instance" "worker_test" {
 
   resources {
     cores         = 2
-    memory        = 4
-    core_fraction = 20
+    memory        = 8
+    core_fraction = 50
   }
 
   boot_disk {

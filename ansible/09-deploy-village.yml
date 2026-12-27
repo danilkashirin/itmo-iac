@@ -15,7 +15,7 @@
         var: nodes.stdout_lines
 
     - name: Check that the local image is available
-      ansible.builtin.command: docker image inspect winter-village:1.0.0
+      ansible.builtin.command: docker image inspect winter-village:2.0.0
       changed_when: false
 
     - name: Apply versioned application resources
@@ -57,7 +57,13 @@
       register: check
       retries: 12
       delay: 4
-      until: (check.status | default(0)) == 200 and (check.json.houses | default([]) | length) >= 2
+      until: >-
+        (check.status | default(0)) == 200 and
+        (check.json.version | default('')) == '2.0.0' and
+        (check.json.infra | default('')) == 'v2' and
+        (check.json.houses | default([]) | length) == 3 and
+        (check.json.houses | selectattr('image', 'defined') |
+         selectattr('image', 'equalto', 'winter-village:2.0.0') | list | length) == 3
 
     - ansible.builtin.debug:
         var: check.json
