@@ -1,0 +1,78 @@
+---
+- name: Build and test Winter Village on the worker
+  hosts: workers
+  become: true
+  gather_facts: false
+  vars:
+    image: winter-village:1.0.0
+    workspace: /opt/itmo/winter-village
+  tasks:
+    - name: Create isolated build directory
+      ansible.builtin.file:
+        path: "{{ workspace }}"
+        state: directory
+        mode: "0755"
+
+    - name: Copy only application files
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../app/{{ item }}"
+        dest: "{{ workspace }}/{{ item }}"
+        mode: "0644"
+      loop: [main.py, index.html, requirements.txt, Dockerfile, .dockerignore]
+      register: source_files
+
+    - name: Check whether image exists
+      ansible.builtin.command: "docker image inspect {{ image }}"
+      changed_when: false
+      failed_when: false
+      register: existing
+
+    - name: Build local Docker image
+      ansible.builtin.command:
+        cmd: "docker build -t {{ image }} ."
+        chdir: "{{ workspace }}"
+      when: source_files.changed or existing.rc != 0
+
+    - name: Show image size and ID
+      ansible.builtin.command: "docker image ls {{ image }}"
+      changed_when: false
+      register: images
+
+    - ansible.builtin.debug:
+        var: images.stdout_lines
+
+    - name: Test HTTP endpoints inside a disposable container
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --read-only
+          - --network=none
+          - "{{ image }}"
+          - python
+          - -c
+          - |
+            import json, subprocess, time, urllib.request
+            server = subprocess.Popen(["uvicorn", "main:app", "--port", "8080"])
+            try:
+                for attempt in range(40):
+                    try:
+                        with urllib.request.urlopen("http://127.0.0.1:8080/health",timeout=2) as r:
+                            data=json.load(r)
+                        break
+                    except OSError:
+                        if attempt==39: raise
+                        time.sleep(.25)
+                assert data["ok"]
+                with urllib.request.urlopen("http://127.0.0.1:8080/",timeout=3) as r:
+                    assert "Там, где сбываются желания" in r.read().decode()
+                print("HTTP 200 / and /health", data)
+            finally:
+                server.terminate()
+                server.wait(timeout=10)
+      register: smoke
+      changed_when: false
+
+    - ansible.builtin.debug:
+        var: smoke.stdout

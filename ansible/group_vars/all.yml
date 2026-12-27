@@ -1,0 +1,4 @@
+---
+cluster_users:
+  - admin
+  - developer

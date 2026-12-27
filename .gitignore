@@ -1,0 +1,29 @@
+# Terraform
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfplan
+crash.log
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Secrets
+.env
+*.pem
+*.key
+id_rsa
+id_ed25519
+itmo_iac
+authorized_key.json
+kubeconfig
+admin.conf
+
+# Ansible
+*.retry
+
+# macOS
+.DS_Store

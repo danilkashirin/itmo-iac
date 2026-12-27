@@ -1,0 +1,87 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: winter-village, namespace: default}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: winter-village, namespace: default}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: winter-village, namespace: default}
+subjects:
+  - {kind: ServiceAccount, name: winter-village, namespace: default}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: winter-village}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: winter-village, namespace: default}
+data:
+  INFRA_VERSION: "v1"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: winter-village, namespace: default}
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  selector:
+    matchLabels: {app: winter-village}
+  template:
+    metadata:
+      labels: {app: winter-village}
+    spec:
+      serviceAccountName: winter-village
+      nodeSelector:
+        kubernetes.io/hostname: worker-test
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: village
+          image: winter-village:1.0.0
+          imagePullPolicy: Never
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - {name: http, containerPort: 8080}
+          envFrom:
+            - configMapRef: {name: winter-village}
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef: {fieldPath: metadata.name}
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef: {fieldPath: spec.nodeName}
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef: {fieldPath: metadata.namespace}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 300m, memory: 192Mi}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 3
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata: {name: winter-village, namespace: default}
+spec:
+  type: NodePort
+  selector: {app: winter-village}
+  ports:
+    - {name: http, port: 80, targetPort: http, nodePort: 30080}

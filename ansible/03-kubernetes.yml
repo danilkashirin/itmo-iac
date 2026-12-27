@@ -1,0 +1,120 @@
+---
+- name: Prepare nodes and install Kubernetes
+  hosts: kubernetes
+  become: true
+
+  vars:
+    k8s_minor: "v1.36"
+    k8s_version: "1.36.8"
+    k8s_repo: "https://pkgs.k8s.io/core:/stable:/{{ k8s_minor }}/deb"
+
+  tasks:
+    - name: Disable active swap
+      ansible.builtin.command: swapoff -a
+      when: ansible_facts['swaptotal_mb'] > 0
+
+    - name: Disable swap permanently
+      ansible.builtin.replace:
+        path: /etc/fstab
+        regexp: '^(\s*[^#\s]+\s+\S+\s+swap\s+.*)$'
+        replace: '# \1'
+
+    - name: Configure kernel modules
+      ansible.builtin.copy:
+        dest: /etc/modules-load.d/kubernetes.conf
+        mode: "0644"
+        content: |
+          overlay
+          br_netfilter
+
+    - name: Load kernel modules
+      ansible.builtin.command: "modprobe {{ item }}"
+      loop:
+        - overlay
+        - br_netfilter
+      changed_when: false
+
+    - name: Configure Kubernetes networking
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/99-kubernetes.conf
+        mode: "0644"
+        content: |
+          net.bridge.bridge-nf-call-iptables = 1
+          net.bridge.bridge-nf-call-ip6tables = 1
+          net.ipv4.ip_forward = 1
+
+    - name: Apply networking settings
+      ansible.builtin.command:
+        cmd: sysctl -p /etc/sysctl.d/99-kubernetes.conf
+      changed_when: false
+
+    - name: Download Kubernetes signing key
+      ansible.builtin.get_url:
+        url: "{{ k8s_repo }}/Release.key"
+        dest: /etc/apt/keyrings/kubernetes.asc
+        mode: "0644"
+        timeout: 60
+      register: key_download
+      retries: 3
+      delay: 5
+      until: key_download is succeeded
+
+    - name: Configure Kubernetes repository
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/kubernetes.list
+        mode: "0644"
+        content: |
+          deb [signed-by=/etc/apt/keyrings/kubernetes.asc] {{ k8s_repo }}/ /
+
+    - name: Install Kubernetes components
+      ansible.builtin.apt:
+        name:
+          - "kubelet={{ k8s_version }}-*"
+          - "kubeadm={{ k8s_version }}-*"
+          - "kubectl={{ k8s_version }}-*"
+          - cri-tools
+          - kubernetes-cni
+          - conntrack
+          - socat
+        state: present
+        update_cache: true
+        lock_timeout: 300
+
+    - name: Hold Kubernetes package versions
+      ansible.builtin.dpkg_selections:
+        name: "{{ item }}"
+        selection: hold
+      loop:
+        - kubelet
+        - kubeadm
+        - kubectl
+
+    - name: Enable kubelet
+      ansible.builtin.systemd_service:
+        name: kubelet
+        enabled: true
+        daemon_reload: true
+
+    - name: Configure crictl for Docker
+      ansible.builtin.copy:
+        dest: /etc/crictl.yaml
+        mode: "0644"
+        content: |
+          runtime-endpoint: unix:///run/cri-dockerd.sock
+          image-endpoint: unix:///run/cri-dockerd.sock
+          timeout: 10
+          debug: false
+
+    - name: Check Kubernetes components
+      ansible.builtin.command: "{{ item }}"
+      loop:
+        - kubeadm version -o short
+        - kubelet --version
+        - kubectl version --client
+        - crictl version
+      register: component_versions
+      changed_when: false
+
+    - name: Show installed versions
+      ansible.builtin.debug:
+        msg: "{{ component_versions.results | map(attribute='stdout_lines') | list }}"

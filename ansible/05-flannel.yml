@@ -1,0 +1,71 @@
+---
+- name: Install Flannel network plugin
+  hosts: control_plane
+  become: true
+
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+
+  tasks:
+    - name: Copy Flannel manifest
+      ansible.builtin.copy:
+        src: files/kube-flannel.yml
+        dest: /etc/kubernetes/kube-flannel.yml
+        mode: "0644"
+
+    - name: Apply Flannel manifest
+      ansible.builtin.command:
+        cmd: kubectl apply -f /etc/kubernetes/kube-flannel.yml
+      register: flannel_apply
+      changed_when: >-
+        'created' in flannel_apply.stdout or
+        'configured' in flannel_apply.stdout
+
+    - name: Show Flannel installation result
+      ansible.builtin.debug:
+        msg: "{{ flannel_apply.stdout_lines }}"
+
+    - name: Wait for Flannel rollout
+      ansible.builtin.command:
+        cmd: >-
+          kubectl rollout status
+          daemonset/kube-flannel-ds
+          -n kube-flannel
+          --timeout=300s
+      changed_when: false
+
+    - name: Wait for control plane readiness
+      ansible.builtin.command:
+        cmd: >-
+          kubectl wait
+          --for=condition=Ready
+          node/{{ inventory_hostname }}
+          --timeout=300s
+      changed_when: false
+
+    - name: Wait for CoreDNS readiness
+      ansible.builtin.command:
+        cmd: >-
+          kubectl rollout status
+          deployment/coredns
+          -n kube-system
+          --timeout=300s
+      changed_when: false
+
+    - name: Get cluster nodes
+      ansible.builtin.command: kubectl get nodes -o wide
+      register: nodes
+      changed_when: false
+
+    - name: Show cluster nodes
+      ansible.builtin.debug:
+        msg: "{{ nodes.stdout_lines }}"
+
+    - name: Get all pods
+      ansible.builtin.command: kubectl get pods -A
+      register: pods
+      changed_when: false
+
+    - name: Show all pods
+      ansible.builtin.debug:
+        msg: "{{ pods.stdout_lines }}"

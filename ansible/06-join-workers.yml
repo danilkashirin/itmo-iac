@@ -1,0 +1,90 @@
+---
+- name: Join worker nodes to Kubernetes
+  hosts: workers
+  become: true
+
+  vars:
+    cri_socket: "unix:///run/cri-dockerd.sock"
+    master_node: "{{ groups['control_plane'][0] }}"
+
+  tasks:
+    - name: Check existing Kubernetes configuration
+      ansible.builtin.stat:
+        path: /etc/kubernetes/kubelet.conf
+      register: kubelet_config
+
+    - name: Check Kubernetes API connectivity
+      ansible.builtin.wait_for:
+        host: "{{ hostvars[master_node].internal_ip }}"
+        port: 6443
+        timeout: 30
+
+    - name: Generate temporary join command
+      ansible.builtin.command:
+        cmd: kubeadm token create --ttl 15m --print-join-command
+      delegate_to: "{{ master_node }}"
+      register: join_command
+      when: not kubelet_config.stat.exists
+      no_log: true
+
+    - name: Join worker to Kubernetes cluster
+      ansible.builtin.command:
+        cmd: >-
+          {{ join_command.stdout }}
+          --cri-socket={{ cri_socket }}
+          --node-name={{ inventory_hostname }}
+        creates: /etc/kubernetes/kubelet.conf
+      when: not kubelet_config.stat.exists
+      no_log: true
+
+    - name: Wait for worker readiness
+      ansible.builtin.command:
+        cmd: >-
+          kubectl
+          --kubeconfig=/etc/kubernetes/admin.conf
+          wait --for=condition=Ready
+          node/{{ inventory_hostname }}
+          --timeout=300s
+      delegate_to: "{{ master_node }}"
+      register: worker_ready
+      retries: 3
+      delay: 5
+      until: worker_ready.rc == 0
+      changed_when: false
+
+    - name: Show worker readiness
+      ansible.builtin.debug:
+        msg: "{{ worker_ready.stdout }}"
+
+- name: Verify Kubernetes cluster
+  hosts: control_plane
+  become: true
+
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+
+  tasks:
+    - name: Wait for Flannel on all nodes
+      ansible.builtin.command:
+        cmd: >-
+          kubectl rollout status daemonset/kube-flannel-ds
+          -n kube-flannel --timeout=300s
+      changed_when: false
+
+    - name: Get cluster nodes
+      ansible.builtin.command: kubectl get nodes -o wide
+      register: nodes
+      changed_when: false
+
+    - name: Show cluster nodes
+      ansible.builtin.debug:
+        msg: "{{ nodes.stdout_lines }}"
+
+    - name: Get all pods
+      ansible.builtin.command: kubectl get pods -A -o wide
+      register: pods
+      changed_when: false
+
+    - name: Show all pods
+      ansible.builtin.debug:
+        msg: "{{ pods.stdout_lines }}"

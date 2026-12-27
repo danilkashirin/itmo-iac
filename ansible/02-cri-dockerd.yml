@@ -1,0 +1,67 @@
+---
+- name: Install Docker CRI adapter
+  hosts: kubernetes
+  become: true
+
+  vars:
+    cri_version: "0.4.11"
+    cri_package: "cri-dockerd_{{ cri_version }}.3-0.ubuntu-noble_amd64.deb"
+    cri_checksum: "sha256:71959d6f2261f58f294bbd25cb40218a7b5223f9849f778ec8b025c675e2aec3"
+
+  tasks:
+    - name: Install package dependencies
+      ansible.builtin.apt:
+        name: xz-utils
+        state: present
+        lock_timeout: 300
+
+    - name: Download cri-dockerd package
+      ansible.builtin.get_url:
+        url: "https://github.com/Mirantis/cri-dockerd/releases/download/v{{ cri_version }}/{{ cri_package }}"
+        dest: "/var/cache/apt/archives/{{ cri_package }}"
+        checksum: "{{ cri_checksum }}"
+        mode: "0644"
+        timeout: 120
+      register: cri_download
+      retries: 3
+      delay: 5
+      until: cri_download is succeeded
+
+    - name: Install cri-dockerd
+      ansible.builtin.apt:
+        deb: "/var/cache/apt/archives/{{ cri_package }}"
+        lock_timeout: 300
+
+    - name: Enable cri-docker socket
+      ansible.builtin.systemd_service:
+        name: cri-docker.socket
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: Start cri-docker service
+      ansible.builtin.systemd_service:
+        name: cri-docker.service
+        state: started
+        enabled: true
+
+    - name: Check cri-dockerd socket
+      ansible.builtin.stat:
+        path: /run/cri-dockerd.sock
+      register: cri_socket
+
+    - name: Verify CRI socket exists
+      ansible.builtin.assert:
+        that:
+          - cri_socket.stat.exists
+          - cri_socket.stat.issock
+        success_msg: "Docker CRI socket is available"
+
+    - name: Check cri-dockerd version
+      ansible.builtin.command: cri-dockerd --version
+      register: cri_info
+      changed_when: false
+
+    - name: Show cri-dockerd version
+      ansible.builtin.debug:
+        msg: "{{ cri_info.stdout }}"

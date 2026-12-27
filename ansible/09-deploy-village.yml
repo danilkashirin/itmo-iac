@@ -1,0 +1,63 @@
+---
+- name: Deploy Winter Village via Kubernetes API from worker-test
+  hosts: worker-test
+  become: true
+  gather_facts: false
+  vars:
+    kubectl_admin: "runuser -u admin -- kubectl --kubeconfig=/home/admin/.kube/config"
+  tasks:
+    - name: Confirm API access from worker as admin
+      ansible.builtin.command: "{{ kubectl_admin }} get nodes -o wide --request-timeout=15s"
+      register: nodes
+      changed_when: false
+
+    - ansible.builtin.debug:
+        var: nodes.stdout_lines
+
+    - name: Check that the local image is available
+      ansible.builtin.command: docker image inspect winter-village:1.0.0
+      changed_when: false
+
+    - name: Apply versioned application resources
+      ansible.builtin.command:
+        cmd: "{{ kubectl_admin }} apply -f -"
+        stdin: "{{ lookup('ansible.builtin.file', playbook_dir + '/../k8s/winter-village.yml') }}"
+      register: applied
+      changed_when: "'created' in applied.stdout or 'configured' in applied.stdout"
+
+    - ansible.builtin.debug:
+        var: applied.stdout_lines
+
+    - name: Wait for pods to become ready
+      ansible.builtin.command: "{{ kubectl_admin }} -n default rollout status deployment/winter-village --timeout=180s"
+      changed_when: false
+
+    - name: Show application resources
+      ansible.builtin.command: "{{ kubectl_admin }} -n default get deployment/winter-village service/winter-village -o wide"
+      register: resources
+      changed_when: false
+
+    - ansible.builtin.debug:
+        var: resources.stdout_lines
+
+    - name: Show application pods
+      ansible.builtin.command: "{{ kubectl_admin }} -n default get pods -l app=winter-village -o wide"
+      register: pods
+      changed_when: false
+
+    - ansible.builtin.debug:
+        var: pods.stdout_lines
+
+    - name: Verify the NodePort and application access to Kubernetes
+      ansible.builtin.uri:
+        url: "http://{{ internal_ip }}:30080/api/village"
+        return_content: true
+        use_proxy: false
+        timeout: 8
+      register: check
+      retries: 12
+      delay: 4
+      until: (check.status | default(0)) == 200 and (check.json.houses | default([]) | length) >= 2
+
+    - ansible.builtin.debug:
+        var: check.json

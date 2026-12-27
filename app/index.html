@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Там, где сбываются желания</title>
+<style>
+body{margin:0;background:#f6f7fa;color:#1b3341;font:16px/1.5 system-ui,sans-serif}
+main{max-width:660px;margin:9vh auto;padding:0 20px}
+h1{font-size:clamp(25px,5vw,36px);line-height:1.15;margin:12px 0}
+#clock{font-variant-numeric:tabular-nums;color:#286e59;font-weight:600}
+#homes{display:flex;flex-wrap:wrap;gap:12px;margin:20px 0}
+button{background:white;border:1px solid #cdd8dd;border-radius:10px;padding:14px 20px;cursor:pointer;font:inherit;color:inherit}
+button:hover,button:focus-visible{border-color:#286e59;background:#edf7ef}
+#letter{border-left:3px solid #307b65;padding:0 16px;margin:24px 0;font-size:19px}
+small{display:block;color:#546674;font-size:13px;overflow-wrap:anywhere}
+footer{border-top:1px solid #d5dfe5;margin-top:30px;padding:14px 0;font-size:14px}
+button[aria-pressed=true]{background:#e2f1e9;border-color:#307b65}
+dl{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;font-size:14px}
+dt{color:#546674}dd{margin:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#status{color:#226247;font-weight:600}
+</style>
+</head>
+<body>
+<main>
+<div id="clock"></div>
+<h1>Там, где сбываются желания</h1>
+<p id="tip">Выберите домик и получите предсказание на 2027 год.</p>
+<div id="homes"></div>
+<div id="letter" aria-live="polite" hidden>
+<small id="source"></small>
+<p id="message"></p>
+<dl>
+<dt>Под</dt><dd id="podName"></dd>
+<dt>Узел</dt><dd id="nodeName"></dd>
+<dt>Namespace</dt><dd id="ns"></dd>
+<dt>IP пода</dt><dd id="ip"></dd>
+<dt>Состояние</dt><dd id="status"></dd>
+<dt>Создан</dt><dd id="born"></dd>
+<dt>Перезапуски</dt><dd id="restarts"></dd>
+</dl>
+</div>
+<footer><span id="count" aria-live="polite">Загрузка…</span><small id="detail"></small></footer>
+</main>
+<script>
+const $=id=>document.getElementById(id), demo=location.protocol==='file:';
+const fortunes=[
+'Ты найдёшь своё место у окна в новом любимом кафе. Там и начнётся одна хорошая история.',
+'В этом году кто-то скажет тебе «я тобой горжусь». Постарайся не отшутиться.',
+'Тебе придёт сообщение от человека, по которому ты тоже соскучился.',
+'Одна короткая прогулка превратится в длинный разговор и крепкую дружбу.',
+'Весной ты решишься на то, что давно откладывал. Начни с самого маленького шага.',
+'В твоей галерее появится фотография, которую захочется поставить в рамку.',
+'Среди обычных вторников найдётся один, который ты будешь вспоминать весь год.',
+'Однажды ты подумаешь «вот бы ещё пять минут» — и впереди окажется целый свободный день.',
+'Твоё «а давай» станет началом путешествия, о котором вы потом будете рассказывать вдвоём.',
+'Кто-то сохранит твою записку на память. Даже если ты написал всего пару слов.',
+'В этом году у тебя получится собрать за одним столом тех, кого давно хотелось обнять.',
+'Тебя ждёт маленькое чудо. На защите всё запустится с первого раза.',
+'Ты научишься готовить блюдо, за которым друзья будут приходить без приглашения.',
+'У тебя появится традиция, которую захочется повторять каждую зиму.',
+'Один из твоих проектов сделает чей-то день заметно лучше. Возможно, уже сегодня.',
+'В новом году ты чаще будешь просыпаться за минуту до будильника. Выспавшись.'
+];
+async function refresh(){
+ if(demo){
+  render({version:'1.0.0',infra:'v1',servedBy:'demo',node:'demo',uptime:0,houses:[0,1].map(i=>({
+   name:'winter-village-demo-'+(i+1),uid:'demo-'+i,node:'worker-test',namespace:'default',
+   ip:'10.244.1.'+(i+2),born:'2026-12-27T17:0'+i+':00Z',phase:'Running',ready:true,restarts:0
+  }))});return;
+ }
+ try{
+  const response=await fetch('/api/village',{cache:'no-store',signal:AbortSignal.timeout(6000)});
+  if(!response.ok)throw Error();render(await response.json());
+ }catch{online=false;$('count').textContent='Нет связи';$('tip').textContent=state?'Показаны последние данные. Пробуем ещё раз…':'Не удалось получить список домиков. Повторяем…'}
+ setTimeout(refresh,4000);
+}
+function tick(){
+ const t=Math.floor((new Date(2027,0,1)-Date.now())/1000);
+ $('clock').textContent=t<1?'С Новым 2027 годом!':'До 2027 года · '+Math.floor(t/86400)+' дн. '+[Math.floor(t/3600)%24,Math.floor(t/60)%60,t%60].map(n=>String(n).padStart(2,'0')).join(':');
+}
+let state,signature='',selected=null,online=false;
+function predict(uid){
+ const index=state.houses.findIndex(p=>p.uid===uid);
+ selected=index<0?null:uid;
+ $('letter').hidden=index<0;
+ Array.from($('homes').children).forEach((btn,i)=>btn.setAttribute('aria-pressed',String(i===index)));
+ if(index<0)return;
+ const pod=state.houses[index];
+ // Выбор зависит только от UID, а не от порядка реплик или времени запроса.
+ let number=0;
+ for(const ch of uid)number=(number*31+ch.charCodeAt(0))>>>0;
+ $('message').textContent=fortunes[number%fortunes.length];
+ $('source').textContent='Домик '+(index+1)+' · Предсказание на 2027 год';
+ $('podName').textContent=pod.name;
+ $('nodeName').textContent=pod.node;
+ $('ns').textContent=pod.namespace;
+ $('ip').textContent=pod.ip;
+ $('status').textContent=pod.phase+(pod.ready?' · Ready':'');
+ $('born').textContent=new Date(pod.born).toLocaleString('ru-RU');
+ $('restarts').textContent=pod.restarts;
+}
+function render(data){
+ const pods=data.houses,key=JSON.stringify(pods);
+ state=data;online=true;
+ $('tip').textContent=pods.length?'Выберите домик и получите предсказание на 2027 год.':'Ожидаем готовые поды…';
+ $('count').textContent=(demo?'Деморежим · ':'')+'Домиков: '+pods.length+' · Приложение v'+data.version+' · Инфраструктура '+data.infra;
+ $('detail').textContent=demo?'Тестовые данные. Подключение к Kubernetes не используется.':
+   'Запрос обработал '+data.servedBy+' · Узел '+data.node+' · Время работы '+data.uptime+' с';
+ if(signature===key)return;
+ signature=key;$('homes').replaceChildren();
+ pods.forEach((pod,i)=>{
+  const button=document.createElement('button');
+  button.textContent='🏠 Домик '+(i+1);
+  button.title=pod.name;
+  button.onclick=()=>predict(pod.uid);
+  $('homes').append(button);
+ });
+ predict(selected);
+}
+tick();
+setInterval(tick,1000);
+refresh();
+</script>
+</body>
+</html>

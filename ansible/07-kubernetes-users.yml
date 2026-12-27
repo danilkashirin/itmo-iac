@@ -1,0 +1,151 @@
+---
+- name: Configure Kubernetes RBAC
+  hosts: control_plane
+  become: true
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+
+  tasks:
+    - name: Configure user permissions
+      ansible.builtin.command:
+        cmd: kubectl apply -f -
+        stdin: |
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: ClusterRoleBinding
+          metadata:
+            name: itmo-admin
+          subjects:
+            - kind: User
+              name: admin
+              apiGroup: rbac.authorization.k8s.io
+          roleRef:
+            kind: ClusterRole
+            name: cluster-admin
+            apiGroup: rbac.authorization.k8s.io
+          ---
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: RoleBinding
+          metadata:
+            name: itmo-developer
+            namespace: default
+          subjects:
+            - kind: User
+              name: developer
+              apiGroup: rbac.authorization.k8s.io
+          roleRef:
+            kind: ClusterRole
+            name: edit
+            apiGroup: rbac.authorization.k8s.io
+          ---
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: ClusterRole
+          metadata:
+            name: itmo-node-reader
+          rules:
+            - apiGroups: [""]
+              resources: ["nodes"]
+              verbs: ["get", "list", "watch"]
+          ---
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: ClusterRoleBinding
+          metadata:
+            name: itmo-developer-nodes
+          subjects:
+            - kind: User
+              name: developer
+              apiGroup: rbac.authorization.k8s.io
+          roleRef:
+            kind: ClusterRole
+            name: itmo-node-reader
+            apiGroup: rbac.authorization.k8s.io
+      register: rbac_result
+      changed_when: >-
+        'created' in rbac_result.stdout or
+        'configured' in rbac_result.stdout
+
+    - name: Show RBAC configuration
+      ansible.builtin.debug:
+        msg: "{{ rbac_result.stdout_lines }}"
+
+    - name: Configure kubeadm to use the internal API endpoint
+      ansible.builtin.copy:
+        dest: /etc/kubernetes/user-config.yaml
+        mode: "0600"
+        content: |
+          apiVersion: kubeadm.k8s.io/v1beta4
+          kind: ClusterConfiguration
+          kubernetesVersion: v1.36.8
+          controlPlaneEndpoint: "{{ internal_ip }}:6443"
+
+- name: Configure kubectl access on all nodes
+  hosts: kubernetes
+  become: true
+  vars:
+    master_node: "{{ groups['control_plane'][0] }}"
+
+  tasks:
+    - name: Create private kubeconfig directories
+      ansible.builtin.file:
+        path: "/home/{{ item }}/.kube"
+        state: directory
+        owner: "{{ item }}"
+        mode: "0700"
+      loop: "{{ cluster_users }}"
+
+    - name: Check existing user configurations
+      ansible.builtin.stat:
+        path: "/home/{{ item }}/.kube/config"
+        get_checksum: false
+      loop: "{{ cluster_users }}"
+      register: existing_configs
+
+    - name: Generate personal kubeconfigs for missing files
+      ansible.builtin.command:
+        cmd: >-
+          kubeadm kubeconfig user
+          --client-name={{ account }}
+          --config=/etc/kubernetes/user-config.yaml
+      delegate_to: "{{ master_node }}"
+      loop: "{{ existing_configs.results | rejectattr('stat.exists') | map(attribute='item') | list }}"
+      loop_control:
+        loop_var: account
+      register: generated_configs
+      no_log: true
+
+    - name: Install personal kubeconfigs without logging private keys
+      ansible.builtin.copy:
+        content: "{{ item.stdout }}\n"
+        dest: "/home/{{ item.account }}/.kube/config"
+        owner: "{{ item.account }}"
+        mode: "0600"
+        force: false
+      loop: "{{ generated_configs.results }}"
+      no_log: true
+      diff: false
+
+    - name: Verify that both users can list nodes without sudo
+      ansible.builtin.command:
+        cmd: "runuser -u {{ item }} -- kubectl get nodes"
+        chdir: "/home/{{ item }}"
+      loop: "{{ cluster_users }}"
+      register: user_checks
+      changed_when: false
+
+    - name: Show nodes visible to each user
+      ansible.builtin.debug:
+        msg: "{{ item.item }}: {{ item.stdout_lines }}"
+      loop: "{{ user_checks.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Verify developer can create deployments in default
+      ansible.builtin.command:
+        cmd: runuser -u developer -- kubectl auth can-i create deployments -n default
+        chdir: /home/developer
+      register: developer_access
+      changed_when: false
+      failed_when: developer_access.rc != 0 or developer_access.stdout != 'yes'
+
+    - name: Show developer access result
+      ansible.builtin.debug:
+        msg: "developer can create deployments in default: {{ developer_access.stdout }}"
